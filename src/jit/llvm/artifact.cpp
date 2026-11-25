@@ -183,6 +183,7 @@ void compatible(LLVMModuleRef module, LLVMModuleRef incoming) {
     }
   }
   constexpr std::array names{"cpu12_read_byte",
+                             "cpu12_read_repeated_byte",
                              "cpu12_read_word",
                              "cpu12_write_byte",
                              "cpu12_write_word",

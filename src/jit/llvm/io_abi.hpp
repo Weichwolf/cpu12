@@ -7,6 +7,9 @@ struct NativeContext;
 }
 
 extern "C" {
+[[nodiscard]] std::uint32_t cpu12_read_repeated_byte(cpu12::detail::NativeContext *context,
+                                                     std::uint32_t address_and_count,
+                                                     std::uint64_t stride) noexcept;
 [[nodiscard]] std::uint32_t cpu12_read_masked_byte(cpu12::detail::NativeContext *context,
                                                    std::uint16_t address,
                                                    std::uint8_t mask) noexcept;

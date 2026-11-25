@@ -166,6 +166,22 @@ extern "C" std::uint32_t cpu12_mapped_read_byte(cpu12::detail::NativeContext *co
   return cpu12_read_byte(context, address);
 }
 
+extern "C" std::uint32_t cpu12_read_repeated_byte(cpu12::detail::NativeContext *context,
+                                                  const std::uint32_t address_and_count,
+                                                  const std::uint64_t stride) noexcept {
+  if (context->io.read_repeated == nullptr || context->yield_requested) {
+    return cpu12::detail::failed_read;
+  }
+  const auto at = static_cast<cpu12::Address>(address_and_count >> 16U);
+  if (window<1>(context->memory_grants, at, false)) { return cpu12::detail::failed_read; }
+  cpu12::Byte value = 0;
+  const cpu12::RepeatedByteRead request{.address = at,
+                                        .count = static_cast<std::uint16_t>(address_and_count),
+                                        .stride = static_cast<std::uint32_t>(stride)};
+  return context->io.read_repeated(context->io.owner, request, value) ? value
+                                                                      : cpu12::detail::failed_read;
+}
+
 extern "C" std::uint32_t cpu12_mapped_read_word(cpu12::detail::NativeContext *context,
                                                 const std::uint16_t address) noexcept {
   if (const auto value = mapped<2>(context, {.address = address, .value = 0})) { return *value; }

@@ -6,7 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 
-#define CPU12_RUN_FAULT_OFFSET 88
+#define CPU12_RUN_FAULT_OFFSET 96
 #define CPU12_RUN_BOUNDARY_MASK 0x01000000
 #define CPU12_RUN_STRING_VALUE(value) #value
 #define CPU12_RUN_STRING(value) CPU12_RUN_STRING_VALUE(value)
