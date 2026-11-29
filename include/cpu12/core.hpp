@@ -36,6 +36,11 @@ struct MaskedByteRead {
   std::uint8_t mask = std::numeric_limits<std::uint8_t>::max();
 };
 
+struct RepeatedByteRead {
+  std::uint16_t address;
+  std::uint32_t count, stride;
+};
+
 struct Io {
   void *owner = nullptr;
   bool (*read)(void *, std::uint16_t, std::uint8_t &) noexcept = nullptr;
@@ -44,6 +49,9 @@ struct Io {
   bool (*write_word)(void *, WordWrite) noexcept = nullptr;
   bool (*fetch)(void *, std::uint16_t, std::uint8_t &) noexcept = nullptr;
   bool (*read_masked)(void *, MaskedByteRead, std::uint8_t &) noexcept = nullptr;
+  // Accept only if all reads from the current cycle at the given stride are
+  // equivalent to the returned byte. Refusal leaves the ordinary reads intact.
+  bool (*read_repeated)(void *, RepeatedByteRead, std::uint8_t &) noexcept = nullptr;
 };
 enum class Fault : std::uint8_t {
   none,

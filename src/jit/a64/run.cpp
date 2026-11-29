@@ -13,7 +13,7 @@
 #endif
 
 namespace cpu12::detail {
-constexpr unsigned fault_offset = 88;
+constexpr unsigned fault_offset = 96;
 constexpr unsigned boundary_shift = 24;
 static_assert(offsetof(NativeContext, fault) == fault_offset);
 static_assert(offsetof(Registers, pc) == 0 && native_page_shift == 8);
@@ -74,7 +74,7 @@ asm("stp x29,x30,[sp,#-16]!\n"
     "cbnz x16,Lcpu12_a64_next\n"
     "b Lcpu12_a64_done\n"
     "Lcpu12_a64_empty:\n"
-    "ldrb w9,[x20,#88]\n"
+    "ldrb w9,[x20,#96]\n"
     "cbz w9,Lcpu12_a64_done\n"
     "mov x24,x1\n"
     "Lcpu12_a64_done:\n"

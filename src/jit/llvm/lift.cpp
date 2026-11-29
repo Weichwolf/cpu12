@@ -25,6 +25,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -145,8 +146,73 @@ private:
     return loop_->cold_exit;
   }
 
+  void fold_repeated_read(const LoopGrant &grant, LLVMValueRef quota) {
+    if (grant.last != grant.first + 1) { return; }
+    const auto &read = instructions_[grant.first];
+    const auto &branch = instructions_[grant.last];
+    const auto &alu = read.instruction;
+    const auto &counter = branch.instruction;
+    if (alu.kind != Kind::bit_or || alu.word ||
+        (alu.addressing != Addressing::extended && alu.addressing != Addressing::direct) ||
+        counter.kind != Kind::loop || counter.word || counter.condition == 0 ||
+        counter.operation != RegisterOp::decrement || alu.accumulator_b == counter.accumulator_b) {
+      return;
+    }
+
+    const auto block = [&](const char *name) {
+      return LLVMAppendBasicBlockInContext(context_, function_, name);
+    };
+    auto *offer = block("repeat.read.offer");
+    auto *folded = block("repeat.read.folded");
+    auto *ordinary = block("repeat.read.ordinary");
+    Values state{.d = load(d_, builder_.getInt32Ty()),
+                 .x = load(x_, builder_.getInt32Ty()),
+                 .y = load(y_, builder_.getInt32Ty()),
+                 .sp = load(sp_, builder_.getInt32Ty()),
+                 .ccr = load(ccr_, builder_.getInt32Ty())};
+    auto *current = register_value(builder_, state, counter);
+    auto *const byte_mask = builder_.getInt32(std::numeric_limits<Byte>::max());
+    auto *more = builder_.CreateAnd(builder_.CreateSub(current, builder_.getInt32(1)), byte_mask);
+    auto *turns = builder_.CreateSelect(builder_.CreateICmpULT(quota, more), quota, more);
+    auto *const enough = builder_.CreateICmpULT(builder_.getInt32(1), turns);
+    LLVMBuildCondBr(builder_.get(), builder_.CreateAnd(enough, fits(grant.cost)), offer, ordinary);
+
+    LLVMPositionBuilderAtEnd(builder_.get(), offer);
+    builder_.CreateStore(builder_.getInt16(read.pc), pc_);
+    publish();
+    constexpr const char *name = "cpu12_read_repeated_byte";
+    auto *module = LLVMGetGlobalParent(function_);
+    auto *i32 = builder_.getInt32Ty();
+    std::array parameters{LLVMTypeOf(owner_), i32, builder_.getInt64Ty()};
+    auto *type = LLVMFunctionType(i32, parameters.data(), parameters.size(), 0);
+    auto *callback = LLVMGetNamedFunction(module, name);
+    if (callback == nullptr) { callback = LLVMAddFunction(module, name, type); }
+    auto *request = builder_.CreateOr(builder_.getInt32(std::uint32_t{alu.address} << 16U), turns);
+    std::array arguments{owner_, request, builder_.getInt64(grant.cost.cycles)};
+    auto *value =
+        LLVMBuildCall2(builder_.get(), type, callback, arguments.data(), arguments.size(), "");
+    LLVMBuildCondBr(builder_.get(),
+                    builder_.CreateICmpULT(value, builder_.getInt32(failed_read)),
+                    folded,
+                    ordinary);
+
+    LLVMPositionBuilderAtEnd(builder_.get(), folded);
+    lower(builder_, state, alu, value);
+    register_value(builder_,
+                   state,
+                   counter,
+                   builder_.CreateAnd(builder_.CreateSub(current, turns), byte_mask));
+    builder_.CreateStore(state.d, d_);
+    builder_.CreateStore(state.ccr, ccr_);
+    account_loop(turns, grant.cost);
+    const auto location = static_cast<std::uint64_t>(branch.pc) |
+                          (static_cast<std::uint64_t>(counter.opcode) << native_opcode_shift);
+    builder_.CreateStore(builder_.getInt64(location), location_);
+    LLVMBuildBr(builder_.get(), heads_.at(read.pc));
+    LLVMPositionBuilderAtEnd(builder_.get(), ordinary);
+  }
+
   void loop_grant(const LoopGrant &grant) {
-    auto *entry = LLVMGetInsertBlock(builder_.get());
     auto *initial_instructions = load(retired_, builder_.getInt32Ty());
     auto *initial_cycles = load(cycles_, builder_.getInt64Ty());
     auto *instructions = LLVMBuildUDiv(builder_.get(),
@@ -161,6 +227,8 @@ private:
     auto *quota = builder_.CreateTrunc(
         builder_.CreateSelect(builder_.CreateICmpULT(wide, cycles), wide, cycles),
         builder_.getInt32Ty());
+    fold_repeated_read(grant, quota);
+    auto *entry = LLVMGetInsertBlock(builder_.get());
     const auto head = instructions_[grant.first].pc;
     LLVMBuildCondBr(builder_.get(), fits(grant.cost), admitted_.at(head), blocks_.at(head));
     LLVMPositionBuilderAtEnd(builder_.get(), admitted_.at(head));

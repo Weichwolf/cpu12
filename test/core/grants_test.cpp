@@ -215,6 +215,78 @@ void corners(Fixture &f) {
   }
 }
 
+struct StaticByte {
+  static bool read(void *owner, const Address address, Byte &value) noexcept {
+    auto &device = *static_cast<StaticByte *>(owner);
+    device.valid &= address == data;
+    ++device.single_reads;
+    value = value_read;
+    return true;
+  }
+
+  static bool repeat(void *owner, const RepeatedByteRead read, Byte &value) noexcept {
+    auto &device = *static_cast<StaticByte *>(owner);
+    device.valid &= read.address == data && read.count == 2 && read.stride == 6;
+    ++device.offers;
+    if (device.accept) { value = value_read; }
+    return device.accept;
+  }
+
+  static constexpr Byte value_read = 0x80;
+  bool accept;
+  bool valid = true;
+  unsigned single_reads = 0, offers = 0;
+};
+
+void repeated_device_reads() {
+  using isa::Opcode;
+  constexpr Byte decrement_b = 0x31;
+  constexpr Byte back_to_entry = static_cast<Byte>(-6);
+  constexpr Byte back_to_branch = static_cast<Byte>(-2);
+  auto code = std::array{isa::opcode<Opcode::oraa_extended>()[0],
+                         static_cast<Byte>(data >> byte_bits),
+                         static_cast<Byte>(data & byte_mask),
+                         isa::opcode<Opcode::dbne_relative>()[0],
+                         decrement_b,
+                         back_to_entry,
+                         isa::opcode<Opcode::bra_relative>()[0],
+                         back_to_branch};
+  const std::array spans{CodeSpan{.address = entry, .words = code}};
+  constexpr std::array entries{entry};
+  const std::array variants{CodeVariant{.id = 0, .code = spans, .entries = entries}};
+  const auto image = Core::compile({.variants = variants},
+                                   {.memory = {},
+                                    .interrupts = {},
+                                    .transitions = {},
+                                    .callbacks = {},
+                                    .bindings = {},
+                                    .topology = MemoryTopology::dynamic});
+  std::array ram{StaticByte::value_read};
+  const std::array windows{Ram{.first = entry, .bytes = code, .writable = false},
+                           Ram{.first = data, .bytes = ram}};
+  for (const bool mapped : {false, true}) {
+    for (const bool accept : {false, true}) {
+      StaticByte device{.accept = accept};
+      Io io{.owner = &device, .read = StaticByte::read, .read_repeated = StaticByte::repeat};
+      Core core(Memory::mapped(std::span(windows).first(mapped ? 2U : 1U)), &io);
+      core.install(image, 0);
+      constexpr Registers initial{.pc = entry, .d = 0x0204, .ccr = initial_flags};
+      constexpr Registers expected{.pc = entry + 3, .d = 0x8202, .ccr = initial_flags | 8U};
+      core.set_registers(initial);
+      const auto origin = core.progress().estimated_cycles;
+      const auto result = core.run(5);
+      require(result.fault == Fault::none && result.retired == 5 && core.registers() == expected &&
+                  core.progress().estimated_cycles - origin == 15,
+              "Repeated reads changed an exact instruction-boundary prefix");
+      require(device.valid && device.offers == (mapped ? 0U : 1U) &&
+                  device.single_reads == (mapped   ? 0U
+                                          : accept ? 1U
+                                                   : 3U),
+              "A repeated read hid a refusal or took priority over mapped storage");
+    }
+  }
+}
+
 void overlapping_entry() {
   constexpr Byte decrement_y = 0x36;
   constexpr Byte back_to_nop = static_cast<Byte>(-5);
@@ -263,6 +335,7 @@ void overlapping_entry() {
 int main() {
   try {
     overlapping_entry();
+    repeated_device_reads();
     for (const bool counted : {false, true}) {
       for (const bool dynamic : {false, true}) {
         Fixture mapped(counted, false, dynamic);
